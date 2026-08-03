@@ -44,7 +44,7 @@ class Dockerizable(ABC):
             from wowberg.logger.service import LogService
             LogService.log(
                 f"Error during shutdown: {e}",
-                prefix=LogService.LoggingLevels.ERROR
+                prefix=LogService.LoggingLevels.CRITICAL
             )
             sys.exit(1)
     
