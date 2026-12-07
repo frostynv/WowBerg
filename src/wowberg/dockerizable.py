@@ -1,3 +1,5 @@
+"""Register process shutdown signals for Docker-compatible applications."""
+
 import signal
 import sys
 import threading
@@ -5,7 +7,15 @@ from abc import ABC, abstractmethod
 from wowberg.logger.service import LogService
 
 class Dockerizable(ABC):
-    """Marker class to indicate that a class can be used in a Docker container environment. This is used for type checking and to enforce that certain classes are designed with Docker compatibility in mind."""
+    """Provide signal handling for applications running inside or outside Docker.
+
+    Contract:
+    - Subclasses implement _shutdown() to handle SIGTERM and SIGINT.
+
+    Methods:
+    - __init__(self): register shutdown handlers.
+    - register_shutdown_handlers(self): register handlers on the main thread.
+    """
     
     def __init__(self):
         """Initialize and register shutdown handlers for graceful Docker shutdown."""

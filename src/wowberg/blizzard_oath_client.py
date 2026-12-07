@@ -13,21 +13,18 @@ The client validates cached tokens and fetches a replacement when needed.
 """
 
 from __future__ import annotations
+import os
 from enum import StrEnum
 from typing import Optional, Any
 
 # HTTP client for authenticated Blizzard API requests.
 import requests
 from authlib.integrations.requests_client import OAuth2Session
+# Load local credentials from an ignored environment file.
+from dotenv import load_dotenv
 
 from wowberg.logger import LogService
 
-## Credientials for Blizzard API access
-# Note: Secret stuff :)
-# Default Blizzard application credentials used when callers do not supply overrides.
-DEFAULT_CLIENT_ID = "09c055d763e848a4a251dbd61ab0eefd"
-# Default Blizzard application secret used when callers do not supply overrides.
-DEFAULT_CLIENT_SECRET = "Dj9NAoMQaC8xm1yZJaRqiF4RYqUZ2OAT"
 
 class BlizzardRegions(StrEnum):
     """Region identifiers used to build Blizzard API hosts and namespaces.
@@ -62,6 +59,13 @@ class BlizzardAuthError(RuntimeError):
         description: Optional[str] = None,
         error_level: LogService.LoggingLevels = LogService.LoggingLevels.CRITICAL,
     ):
+        """Initialize authentication error details.
+
+        Args:
+            message: Error message.
+            description: Additional error information.
+            error_level: Suggested logging level.
+        """
         super().__init__(message)
         self.error_level = error_level
         self.message = message
@@ -86,6 +90,13 @@ class BlizzardInvalidTokenException(BlizzardAuthError):
         description: Optional[str] = None,
         error_level: LogService.LoggingLevels = LogService.LoggingLevels.WARN,
     ):
+        """Initialize invalid-token error details.
+
+        Args:
+            message: Error message.
+            description: Additional error information.
+            error_level: Suggested logging level.
+        """
         self.error_level = error_level
         super().__init__(message, description, error_level)
 
@@ -94,7 +105,7 @@ class BlizzardOAuthClient:
     """Authenticate requests to Blizzard's OAuth service.
 
     Contract:
-    - Construct with client credentials and a BlizzardRegions member.
+    - Use supplied credentials or BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET.
     - Retrieve a valid access token with get_token().
 
     Methods:
@@ -106,17 +117,31 @@ class BlizzardOAuthClient:
 
     def __init__(
         self,
-        client_id: str = DEFAULT_CLIENT_ID,
-        client_secret: str = DEFAULT_CLIENT_SECRET,
+        client_id: str | None = None,
+        client_secret: str | None = None,
         region: BlizzardRegions = BlizzardRegions.US,
     ):
         """Initialize the Blizzard API client.
 
         Args:
-            client_id (str): Blizzard application client ID. Defaults to the bundled client ID.
-            client_secret (str): Blizzard application client secret. Defaults to the bundled client secret.
+            client_id: Blizzard application client ID. Defaults to the environment.
+            client_secret: Blizzard application client secret. Defaults to the environment.
             region (BlizzardRegions): Blizzard API region, such as ``us`` or ``eu``.
+
+        Raises:
+            BlizzardAuthError: If either credential is missing or empty.
         """
+        if client_id is None or client_secret is None:
+            load_dotenv()
+        client_id = client_id if client_id is not None else os.getenv("BLIZZARD_CLIENT_ID", "")
+        client_secret = (
+            client_secret if client_secret is not None else os.getenv("BLIZZARD_CLIENT_SECRET", "")
+        )
+        if not client_id.strip() or not client_secret.strip():
+            raise BlizzardAuthError(
+                "BLIZZARD_CREDENTIALS_MISSING: Set BLIZZARD_CLIENT_ID and "
+                "BLIZZARD_CLIENT_SECRET."
+            )
         self._token_dict: dict[str, Any] = {}
         self._client_id = client_id
         self._client_secret = client_secret
@@ -145,7 +170,14 @@ class BlizzardOAuthClient:
             raise BlizzardAuthError(description=f"HTTP request failed: {e}")
 
     def get_token(self) -> str:
-        """Return a valid access token, refreshing it when needed."""
+        """Return a valid access token, refreshing it when needed.
+
+        Returns:
+            str: Access token for Blizzard API requests.
+
+        Raises:
+            BlizzardAuthError: If token validation or authentication fails.
+        """
         if self.is_connected():
             # Unchecked access to the 'access_token' key, but we know it exists if the token is valid.
             return self._token_dict["access_token"]
@@ -156,7 +188,14 @@ class BlizzardOAuthClient:
         return self._token_dict["access_token"]
 
     def is_connected(self) -> bool:
-        """Check if the client has a valid token."""
+        """Check if the client has a valid token.
+
+        Returns:
+            bool: True if Blizzard validates the token; False if missing or invalid.
+
+        Raises:
+            BlizzardAuthError: If token validation fails unexpectedly.
+        """
         access_token = self._token_dict.get("access_token")
         if not access_token:
             return False

@@ -4,6 +4,9 @@ import json
 import threading
 from typing import Callable
 
+# Use UTC timestamps for fetch-based export filenames.
+from datetime import datetime, timezone
+
 from wowberg.blizzard_oath_client import BlizzardOAuthClient, BlizzardRegions
 from wowberg.services import AuctionDataService
 from wowberg.logger import LogService
@@ -11,9 +14,7 @@ from wowberg.schema import start_db
 from wowberg.dockerizable import Dockerizable
 
 LOCALE = "en_US"
-UPDATE_INTERVAL_SECONDS = (
-    600  # 30 minutes in seconds, the recommended polling interval for Blizzard auction data
-)
+UPDATE_INTERVAL_SECONDS = 10 * 60  # Wait 10 minutes between task passes.
 
 
 class WowBerg(Dockerizable):
@@ -30,6 +31,7 @@ class WowBerg(Dockerizable):
     """
 
     def __init__(self) -> None:
+        """Create the scheduler and persistent data service."""
         super().__init__()  # ← Register signal handlers
         # Persistent data storage for WowBerg, such as cached auction data and metadata.
         self.scheduler = self.WowBergScheduler()
@@ -76,6 +78,11 @@ class WowBerg(Dockerizable):
         """
 
         def __init__(self, name: str = "task-scheduler"):
+            """Initialize scheduler state.
+
+            Args:
+                name: Name used in scheduler log messages.
+            """
             self._name = name
             self.termination_event = threading.Event()
             self.thread: threading.Thread | None = None
@@ -95,7 +102,12 @@ class WowBerg(Dockerizable):
             interval_seconds: int = UPDATE_INTERVAL_SECONDS,
             tasks: dict[str, Callable] | None = None,
         ) -> None:
-            """Initialize and run updates on a background loop without blocking the caller thread."""
+            """Start a background loop for the supplied tasks.
+
+            Args:
+                interval_seconds: Delay after each task pass before the next pass.
+                tasks: Mapping of task names to callables.
+            """
 
             # Guard: Singleton thread for scheduler
             if self.thread and self.thread.is_alive():
@@ -130,7 +142,12 @@ class WowBerg(Dockerizable):
             self.termination_event.set()
 
         def run(self, interval_seconds: int, tasks: dict[str, Callable]) -> None:
-            """Execute update work repeatedly at the configured interval."""
+            """Execute tasks repeatedly until the stop event is set.
+
+            Args:
+                interval_seconds: Delay after each task pass.
+                tasks: Mapping of task names to callables.
+            """
             while not self.termination_event.is_set():
                 try:
                     self.execute_tasks(tasks)
@@ -146,8 +163,10 @@ class WowBerg(Dockerizable):
                     break
 
         def execute_tasks(self, tasks: dict[str, Callable]) -> None:
-            """
-            Execute list of tasks synchronously
+            """Execute tasks synchronously, logging each outcome.
+
+            Args:
+                tasks: Mapping of task names to callables.
             """
             for task_name, task_func in tasks.items():
                 with self.task_lock:
@@ -176,10 +195,11 @@ class WowBerg(Dockerizable):
         Methods:
         - __init__(self): create the persistent Blizzard client and auction service.
         - run_update_auctions(self): authenticate and start an auction update.
-        - fetch_and_export_auctions(self, region, realm_name): fetch and export changed data.
+        - fetch_and_export_auctions(self, region, realm_name): fetch and export current data.
         """
 
         def __init__(self) -> None:
+            """Create the persistent Blizzard client and auction service."""
             # Kept across scheduler cycles so the token and Last-Modified cache are reused.
             self.blizzard_client = BlizzardOAuthClient(region=BlizzardRegions.US)
             self.auction_service = AuctionDataService(client=self.blizzard_client)
@@ -206,12 +226,15 @@ class WowBerg(Dockerizable):
             region: BlizzardRegions,
             realm_name: str,
         ) -> None:
-            """
-            In a function mainly to export the auction data to a file
+            """Fetch auction data and export the new or cached payload as JSON.
+
+            Args:
+                region: Blizzard region for the auction data.
+                realm_name: Realm slug used to look up its connected realm.
             """
             auction_service = self.auction_service
             try:
-                updated = auction_service.update_all_auctions(
+                auction_service.update_all_auctions(
                     region=region, realm_name=realm_name, cached=True
                 )
             except Exception as e:
@@ -222,12 +245,11 @@ class WowBerg(Dockerizable):
                 )
                 return
 
-            if not updated:
-                return
-
-            last_modified = auction_service.data_last_modified
+            fetch_timestamp = datetime.now(timezone.utc).strftime(
+                "%Y-%m-%dT%H-%M-%SZ"
+            )
             auction_data = auction_service.data
-            filename = f"./export_json/{region}_{realm_name}_{last_modified}.json"
+            filename = f"./export_json/{region}_{realm_name}_{fetch_timestamp}.json"
             try:
                 with open(filename, "w", encoding="utf-8") as file:
                     json.dump(auction_data, file)

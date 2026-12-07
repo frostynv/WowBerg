@@ -1,3 +1,5 @@
+"""Shared Blizzard API contracts, errors, and request construction."""
+
 from abc import ABC
 from typing import Optional
 
@@ -5,14 +7,28 @@ from wowberg.blizzard_oath_client import BlizzardRegions, BlizzardOAuthClient
 from wowberg.logger import LogService
 
 class BlizzardNamespaces:
-    """Constants for Blizzard API namespaces."""
+    """Names of Blizzard API data namespaces.
+
+    Contract:
+    - Constants are combined with a region when building request headers.
+
+    Methods:
+    - No public methods; use the namespace constants.
+    """
     PROFILE = "profile"
     STATIC = "static"
     DYNAMIC = "dynamic"
 
 
 class BlizzardAPIError(RuntimeError):
-    """Domain unexpected error for Blizzard API service failures."""
+    """Represent an unexpected Blizzard API service failure.
+
+    Contract:
+    - Store the message, optional description, and logging level.
+
+    Methods:
+    - __init__(self, message, description, error_level): initialize error details.
+    """
 
     MESSAGE = "Unexpected error occured in Blizzard API Service."
 
@@ -22,6 +38,13 @@ class BlizzardAPIError(RuntimeError):
         description: Optional[str] = None,
         error_level: LogService.LoggingLevels = LogService.LoggingLevels.CRITICAL,
     ):
+        """Initialize API error details.
+
+        Args:
+            message: Error message.
+            description: Additional error information.
+            error_level: Suggested logging level.
+        """
         super().__init__(message)
         self.error_level = error_level
         self.message = message
@@ -29,7 +52,14 @@ class BlizzardAPIError(RuntimeError):
 
 
 class BlizzardInvalidRegionException(BlizzardAPIError):
-    """Domain error for invalid Blizzard API region."""
+    """Represent an invalid Blizzard API region.
+
+    Contract:
+    - Specialize BlizzardAPIError with a region-specific default message.
+
+    Methods:
+    - __init__(self, message, description, error_level): initialize error details.
+    """
 
     MESSAGE = "Invalid Blizzard API region"
 
@@ -39,11 +69,25 @@ class BlizzardInvalidRegionException(BlizzardAPIError):
         description: Optional[str] = None,
         error_level: LogService.LoggingLevels = LogService.LoggingLevels.CRITICAL,
     ):
+        """Initialize invalid-region error details.
+
+        Args:
+            message: Error message.
+            description: Additional error information.
+            error_level: Suggested logging level.
+        """
         super().__init__(message, description, error_level)
 
 
 class BlizzardMethodNotAllowedError(BlizzardAPIError):
-    """Domain error for invalid HTTP method usage with Blizzard API."""
+    """Represent a disallowed Blizzard API request method.
+
+    Contract:
+    - Specialize BlizzardAPIError with a method-specific default message.
+
+    Methods:
+    - __init__(self, message, description, error_level): initialize error details.
+    """
 
     MESSAGE = "Invalid HTTP method used for Blizzard API endpoint"
 
@@ -53,16 +97,28 @@ class BlizzardMethodNotAllowedError(BlizzardAPIError):
         description: Optional[str] = None,
         error_level: LogService.LoggingLevels = LogService.LoggingLevels.CRITICAL,
     ):
+        """Initialize method-not-allowed error details.
+
+        Args:
+            message: Error message.
+            description: Additional error information.
+            error_level: Suggested logging level.
+        """
         super().__init__(message, description, error_level)
 
 
 class BlizzardAPIInterface(ABC):
-    """
-    BlizzardAPIInterface defines the interface for a Blizzard API data provider.
-    Functionalities:
-    - Modular design to allow for different implementation of different type of data, such as price data, item information data, etc.
-    - Fetching data for a given symbol.
-    - Encapsulate error handling, data formatting, and configuration management related to specific data sources.
+    """Provide shared client and data access for Blizzard API services.
+
+    Contract:
+    - Construct with a Blizzard OAuth client.
+    - Subclasses populate the cached data exposed by the data property.
+
+    Methods:
+    - __init__(self, client): store the client and initialize cached data.
+    - client(self): return the configured OAuth client.
+    - data(self): return cached data.
+    - is_connected(self): check the client token's validity.
     """
 
     def __init__(self, client: BlizzardOAuthClient):
@@ -115,6 +171,17 @@ class BlizzardAPIInterface(ABC):
         return client.is_connected()
     
 class BlizzardUtils:
+    """Build common Blizzard API URLs and authorization headers.
+
+    Responsibility:
+    - Format regional hosts and namespace values for API requests.
+
+    Methods:
+    - get_header_signature(token, namespace, region): build request headers.
+    - get_region_namespace(type, region): combine a namespace and region.
+    - url(region): return the regional WoW game-data base URL.
+    """
+
     @staticmethod
     def get_header_signature(token: str, namespace: str, region: BlizzardRegions) -> dict[str, str]:
         """
@@ -143,6 +210,9 @@ class BlizzardUtils:
         Args:
             type (str): The type of namespace (e.g., "profile", "static", "dynamic").
             region (BlizzardRegions): The Blizzard region for which to determine the namespace.
+
+        Returns:
+            str: Namespace combined with the region.
         """
         
         return f"{type}-{region}"
@@ -150,7 +220,14 @@ class BlizzardUtils:
     
     @staticmethod
     def url(region: BlizzardRegions) -> str:
-        """Return the realm endpoint URL for the provided region and realm id."""
+        """Return the WoW game-data base URL for a region.
+
+        Args:
+            region: Blizzard region used to construct the API host.
+
+        Returns:
+            str: Regional WoW game-data base URL without a trailing slash.
+        """
         return f"https://{region}.api.blizzard.com/data/wow"
         
         

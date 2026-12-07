@@ -1,7 +1,7 @@
 """Logger encapsulation using Python's logging module.
 
 Supports external configuration for stream handling and multi-purpose logging.
-Configuration is loaded from logging_config.yaml in the project root.
+Configuration uses an explicit path, LOG_CONFIG_PATH, or a module-relative path.
 """
 
 from __future__ import annotations
@@ -16,18 +16,32 @@ import yaml
 
 
 class LogService:
-    """Thin encapsulation of Python's logger.
-    
-    Forwards logging calls to named logger instances.
-    Configuration is loaded from an external YAML/JSON config file
-    to support runtime stream and level adjustments.
+    """Forward messages to configured Python loggers.
+
+    Responsibility:
+    - Initialize logging once and select named loggers and levels for messages.
+
+    Methods:
+    - __init__(self, config_path): initialize the singleton logging configuration.
+    - log(cls, message, prefix, handler, args): log through a selected named logger.
+    - debug(self, message): log a debug message through the root application logger.
+    - info(self, message): log an informational message.
+    - warning(self, message): log a warning message.
+    - critical(self, message): log a critical message.
     """
 
     _instance: ClassVar[LogService | None] = None
     _app_name: str = os.getenv("APP_CODE", "wowberg")
     
     class LoggingLevels(str,Enum):
-        """Standard log level names matching Python logging levels."""
+        """Names mapped to Python logging levels.
+
+        Contract:
+        - Members supply supported level names to LogService.log().
+
+        Methods:
+        - No public methods; use the enum members as level names.
+        """
         TEST = "DEBUG"
         INFO = "INFO"
         WARN = "WARNING"
@@ -43,8 +57,8 @@ class LogService:
         """Initialize the logger with configuration from file.
         
         Args:
-            config_path: Path to logging config file. If None, uses default
-                        'logging_config.yaml' from project root.
+            config_path: Configuration path. If omitted, use LOG_CONFIG_PATH or
+                ``logging_config.yaml`` in the parent of the logger package.
         """
         if not hasattr(self, '_initialized'):
             self._root_logger = logging.getLogger("wowberg")
@@ -57,8 +71,8 @@ class LogService:
         """Load logging configuration from file.
         
         Args:
-            config_path: Path to the config file (YAML or JSON). If None, 
-                        defaults to 'logging_config.yaml' in project root.
+            config_path: Path to a YAML or JSON configuration. If omitted, use
+                ``logging_config.yaml`` in the parent of the logger package.
         """
         
         # Initialize configuration file
@@ -134,19 +148,35 @@ class LogService:
         logger.log(level, message, extra={"sub": args})
 
     def debug(self, message: str) -> None:
-        """Log a debug-level message to the root logger."""
+        """Log a debug-level message to the application logger.
+
+        Args:
+            message: Message to log.
+        """
         self._root_logger.debug(message)
 
     def info(self, message: str) -> None:
-        """Log an info-level message to the root logger."""
+        """Log an info-level message to the application logger.
+
+        Args:
+            message: Message to log.
+        """
         self._root_logger.info(message)
 
     def warning(self, message: str) -> None:
-        """Log a warning-level message to the root logger."""
+        """Log a warning-level message to the application logger.
+
+        Args:
+            message: Message to log.
+        """
         self._root_logger.warning(message)
 
     def critical(self, message: str) -> None:
-        """Log a critical-level message to the root logger."""
+        """Log a critical-level message to the application logger.
+
+        Args:
+            message: Message to log.
+        """
         self._root_logger.critical(message)
 
 

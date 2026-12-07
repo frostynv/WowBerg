@@ -7,6 +7,7 @@ running subprocess commands with proper error handling.
 
 Usage:
     from python_tools import PythonTools
+    from pathlib import Path
 
     # Use the current Python interpreter
     tools = PythonTools()
@@ -36,6 +37,14 @@ class PythonTools:
     
     The command execution is fully qualified—the Python executable path is always
     prepended, so the caller only needs to provide the arguments (e.g., "-m pip install").
+
+    Contract:
+    - Run each command with the configured Python executable.
+    - Propagate subprocess failures to the caller.
+
+    Methods:
+    - __init__(self, python_executable): select the Python executable.
+    - run_command(self, *args): execute arguments using that executable.
     
     Attributes:
         python_executable (Path): Path to the Python executable to use.

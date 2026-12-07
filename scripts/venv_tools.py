@@ -2,7 +2,7 @@
 
 This module provides tools to create and manage Python virtual environments with
 cross-platform support. It handles:
-- Creating venvs from the current or specified Python interpreter
+- Creating venvs from the current Python interpreter
 - Managing venv lifecycle (creation, recreation, cleanup)
 - Running commands within a specific venv using its Python interpreter
 - Platform-specific executable path resolution (Windows vs Unix)
@@ -21,7 +21,7 @@ Usage:
     venv.run_command("-m", "pip", "install", "package")
     venv.run_command("-m", "pip", "install", "-e", ".")
 
-    # Skip recreation if venv already exists
+    # Raise DirectoryExistsError if the venv already exists
     venv = VenvEnvironment(Path(".venv"), overwrite=False)
 
 Classes:
@@ -49,6 +49,15 @@ class VenvEnvironment:
     - Handles cross-platform differences (Windows Scripts/ vs Unix bin/)
     
     The venv is fully initialized and ready to use immediately after instantiation.
+
+    Contract:
+    - Create a new environment or recreate an existing one when overwrite is true.
+    - Raise DirectoryExistsError when the target exists and overwrite is false.
+
+    Methods:
+    - __init__(self, venv_dir, overwrite): create and initialize the environment.
+    - get_executable(self): resolve the environment's Python executable.
+    - run_command(self, *args): execute a command using that Python.
     
     Attributes:
         venv_dir (Path): Path to the virtual environment directory.
@@ -94,7 +103,7 @@ class VenvEnvironment:
         """Return the Python executable path for the virtual environment.
 
         Returns:
-        Path: Python executable path for the virtual environment.
+            Path: Python executable path for the virtual environment.
         """
         
         if sys.platform == "win32":
@@ -118,7 +127,14 @@ class VenvEnvironment:
         return self.python.run_command(*args)
 
     class DirectoryExistsError(RuntimeError):
-        """Raised when the virtual environment directory already exists and overwrite is False."""
+        """Represent a refused overwrite of an existing environment.
+
+        Contract:
+        - Raised when the target exists and overwrite is False.
+
+        Methods:
+        - __init__(self, message, description): initialize the error message.
+        """
         MESSAGE = "Virtual environment directory already exists."
         
         def __init__(
@@ -126,4 +142,10 @@ class VenvEnvironment:
             message: Optional[str] = MESSAGE,
             description: Optional[str] = None,
         ):
+            """Initialize the error message.
+
+            Args:
+                message: Error message.
+                description: Accepted but not used.
+            """
             super().__init__(message)

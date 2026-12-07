@@ -1,3 +1,5 @@
+"""SQLAlchemy model for stored auction records."""
+
 import datetime
 
 from sqlalchemy import ForeignKey
@@ -6,6 +8,16 @@ from .database import Base, JsonSerializable
 
 
 class Auction(Base, JsonSerializable):
+    """Represent an auction and its observed sale information.
+
+    Contract:
+    - Persist auction records in the auctions table and link each to an item.
+
+    Methods:
+    - to_dict(self): return mapped column values.
+    - to_json(self): serialize mapped column values as JSON.
+    """
+
     __tablename__ = "auctions"
 
     id: Mapped[int] = mapped_column(primary_key=True)

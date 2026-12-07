@@ -26,6 +26,8 @@ services:
       dockerfile: Dockerfile
     container_name: wowberg-main
     command: python -m wowberg.run
+    env_file:
+      - .env
     volumes:
       - ./src/wowberg:/app/src/wowberg
       - ./export_json:/app/export_json

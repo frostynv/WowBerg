@@ -1,7 +1,7 @@
-"""Install the project dependencies into the local virtual environment.
+"""Install project dependencies into a newly created local virtual environment.
 
-This script creates the project-local virtual environment when needed and then
-installs the dependencies declared in pyproject.toml.
+By default, the script recreates an existing target environment and installs a
+built wheel. With --no-overwrite, an existing target causes an error instead.
 """
 
 from __future__ import annotations
@@ -23,19 +23,19 @@ def main() -> int:
     """
     # Python Parser for CLI arguments
     parser = argparse.ArgumentParser(
-        description="Create or update the local virtual environment from pyproject.toml."
+        description="Create a local virtual environment from pyproject.toml."
     )
     parser.add_argument(
         "--venv",
         type=Path, # python type for argparse
         default=PROJECT_ROOT / ".venv", # default-value for arg
-        help="Path to the local virtual environment to create or update.", # instruction
+        help="Path to the local virtual environment to create.", # instruction
     )
     parser.add_argument(
         "--no-overwrite",
         action="store_false",
         dest="overwrite",
-        help="Skip recreation of the virtual environment if it already exists.",
+        help="Fail if the virtual environment directory already exists.",
     )
     arguments = parser.parse_args()
 
@@ -56,10 +56,11 @@ def install_dependencies(project_root: Path, venv_dir: Path, overwrite: bool = F
     Args:
         project_root (Path): Path to the repository root containing pyproject.toml.
         venv_dir (Path): Target virtual environment directory.
-        overwrite (bool): If True, recreate the venv even if it exists and is healthy.
+        overwrite (bool): If True, recreate the venv even if it exists.
 
     Raises:
         FileNotFoundError: Raised when pyproject.toml does not exist.
+        VenvEnvironment.DirectoryExistsError: If the venv exists and overwrite is False.
     """
     project_file = project_root / "pyproject.toml"
     if not project_file.exists():

@@ -18,7 +18,8 @@ dependencies = [
     "watchfiles>=0.21.0",
     "SQLAlchemy==2.0.51",
     "psycopg2-binary",
-    "PyYAML"
+    "PyYAML",
+    "python-dotenv"
 ]
 
 [tool.setuptools]
