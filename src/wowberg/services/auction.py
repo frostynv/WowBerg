@@ -57,7 +57,8 @@ class AuctionDataService(BlizzardAPIInterface):
         realm_name: str = "ursin",
     ) -> bool:
         """Check if the auction data has been modified since the last fetch."""
-        if not self._has_cached(region, realm_name):
+        last_modified = self._last_modified
+        if last_modified is None or not self._has_cached(region, realm_name):
             return True
 
         connected_realm_id = RealmDataService(
@@ -73,7 +74,7 @@ class AuctionDataService(BlizzardAPIInterface):
             namespace="dynamic",
             region=region,
         )
-        request_headers["If-Modified-Since"] = self._last_modified
+        request_headers["If-Modified-Since"] = last_modified
 
         # stream=True so only headers are read; the full payload can exceed 10 MB.
         with requests.get(
@@ -128,8 +129,9 @@ class AuctionDataService(BlizzardAPIInterface):
             )
         )
 
-        if cached and self._has_cached(region, realm_name):
-            request_headers["If-Modified-Since"] = self._last_modified
+        last_modified = self._last_modified
+        if cached and last_modified is not None and self._has_cached(region, realm_name):
+            request_headers["If-Modified-Since"] = last_modified
 
         try:
             response = requests.get(
