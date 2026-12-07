@@ -6,6 +6,7 @@ Configuration is loaded from logging_config.yaml in the project root.
 
 from __future__ import annotations
 
+from enum import Enum
 import logging
 import logging.config
 import os
@@ -25,7 +26,7 @@ class LogService:
     _instance: ClassVar[LogService | None] = None
     _app_name: str = os.getenv("APP_CODE", "wowberg")
     
-    class LoggingLevels:
+    class LoggingLevels(str,Enum):
         """Standard log level names matching Python logging levels."""
         TEST = "DEBUG"
         INFO = "INFO"

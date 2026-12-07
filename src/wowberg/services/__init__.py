@@ -1,6 +1,6 @@
 
 from .auction import AuctionDataService
 from .realm import RealmDataService
-from .blizzard_api_interface import BlizzardAPIInterface
+from .blizzard_api import BlizzardAPIInterface
 
 __all__ = ["AuctionDataService", "RealmDataService", "BlizzardAPIInterface"]

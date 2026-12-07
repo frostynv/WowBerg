@@ -4,6 +4,7 @@ import os
 from typing import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Session
+from sqlalchemy.schema import Table
 
 from wowberg.logger import LogService
 
@@ -23,6 +24,8 @@ class Base(DeclarativeBase):
     pass
 
 class JsonSerializable:
+    __table__: Table  # SQLAlchemy ORM models have this at runtime
+    
     def to_dict(self) -> dict:
         """Convert SQLAlchemy model instance to a dictionary."""
         return {column.name: getattr(self, column.name) for column in self.__table__.columns}
