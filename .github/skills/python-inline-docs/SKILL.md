@@ -1,90 +1,63 @@
 ---
 name: python-inline-docs
-description: Inline documentation skill for the Fullstack Agent. Use when generating or modifying Python code that needs Google-style docstrings, short import and variable comments, and concise method summaries.
+description: Use for Python docstrings, class contracts, method summaries and inline comments, not for the README or project guides.
 ---
 
-Use this skill for Python documentation-focused generation or editing.
+# Python inline documentation
 
-Rules
+Read the implementation and callers first. Describe the actual behavior;
+do not change a signature, add a return statement or introduce a variable to
+fit a documentation example.
+
+## Rules
+
 - Use Google-style docstrings for modules, classes, and functions/methods.
-- Class docstrings must include a short description, a Contract or Responsibility paragraph, and a Methods section listing each method with a one-line responsibility bullet.
+- Give classes a short description, a `Contract:` section and a `Methods:` section.
+- Group the class's functionalities and behavioral expectations into clearly named, indented subsections under Contract rather than separate top-level sections.
+- Under `Methods:`, list the initializer and public methods with a hyphen and
+  a one-line description of each responsibility.
+- Document state changes for `-> None` commands. Omit `Returns:` for them.
+  For queries, describe the returned value and when it can be absent.
 - Add a short comment on the preceding line explaining why a new dependency is introduced.
 - Place short usage comments on the preceding line for newly introduced module-level or function-local variables that are not self-evident.
-- Under Methods:, list each public method with a hyphen and a one-line description of responsibility.
-- Minimize inline comments elsewhere.
-- Do not inject these rules into unrelated conversations or files.
+- Minimize inline comments elsewhere. Do not apply these rules to project guides.
 
-Examples
+## Example: a command and its read-only property
 
-Module example
 ```python
-"""Utilities for processing example data.
+class SnapshotCache:
+    """Retain the most recent snapshot in memory.
 
-This module demonstrates the documentation style used by this skill.
-"""
+    Contract:
+        Setup:
+            - Start with an empty snapshot.
+        Updates:
+            - Replace the current snapshot and expose it through data.
 
-# HTTP client for example requests
-import requests
+    Methods:
+    - __init__(self): initialize the empty cache.
+    - update(self, payload): replace the cached snapshot.
+    - data(self): expose the current snapshot.
+    """
 
-# cached result for repeated lookups
-cached_value = None
-```
+    def __init__(self) -> None:
+        """Initialize the empty cache."""
+        self._data: dict[str, object] = {}
 
-Class example
-```python
-class ClassA:
-	"""Example processor for sample input.
+    def update(self, payload: dict[str, object]) -> None:
+        """Replace the cached snapshot.
 
-	Contract:
-	- Construct with input_name and retry_count.
-	- Exposes process_data() to return a normalized payload.
+        Args:
+            payload: Snapshot to retain until the next update.
+        """
+        self._data = payload
 
-	Methods:
-	- __init__(self, input_name, retry_count): store configuration.
-	- process_data(self, payload): normalize the payload.
-	- reset_cache(self): clear cached state.
-	"""
+    @property
+    def data(self) -> dict[str, object]:
+        """Expose the current snapshot.
 
-	def __init__(self, input_name: str, retry_count: int) -> None:
-		"""Initialize the processor.
-
-		Args:
-			input_name (str): Name of the input source.
-			retry_count (int): Number of retry attempts.
-		"""
-		self.input_name = input_name
-		self.retry_count = retry_count
-
-	def process_data(self, payload: dict) -> dict:
-		"""Normalize a payload.
-
-		Args:
-			payload (dict): Raw payload to normalize.
-
-		Returns:
-			dict: Normalized payload.
-		"""
-		return payload
-
-	def reset_cache(self) -> None:
-		"""Clear cached state.
-
-		Returns:
-			None: This method has no return value.
-		"""
-		return None
-```
-
-Function example
-```python
-def transform_record(record: dict) -> dict:
-	"""Transform a record into the target shape.
-
-	Args:
-		record (dict): Input record.
-
-	Returns:
-		dict: Transformed record.
-	"""
-	return record
+        Returns:
+            The cached payload, or an empty dictionary before the first update.
+        """
+        return self._data
 ```

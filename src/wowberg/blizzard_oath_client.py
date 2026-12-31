@@ -148,7 +148,7 @@ class BlizzardOAuthClient:
         self._region = region
 
     def authenticate(self) -> dict[str, Any]:
-        """Fetch and cache a client-credentials token.
+        """Fetch and cache a client-credentials token, logging success.
 
         Returns:
             dict[str, Any]: OAuth token dict with 'access_token' key.
@@ -165,9 +165,15 @@ class BlizzardOAuthClient:
                 client_id=self._client_id, client_secret=self._client_secret
             )
             self._token_dict = oauth.fetch_token(url=url, grant_type="client_credentials")
-            return self._token_dict
         except Exception as e:  # keep broad to wrap external library errors
             raise BlizzardAuthError(description=f"HTTP request failed: {e}")
+
+        LogService.log(
+            f"Successfully authenticated with Blizzard OAuth ({self._region}).",
+            prefix=LogService.LoggingLevels.INFO,
+            handler="blizzard",
+        )
+        return self._token_dict
 
     def get_token(self) -> str:
         """Return a valid access token, refreshing it when needed.

@@ -17,23 +17,25 @@ from wowberg.services.blizzard_api import (
     BlizzardMethodNotAllowedError,
     BlizzardUtils,
 )
-from wowberg.services.realm import RealmDataService
 
 
 class AuctionDataService(BlizzardAPIInterface):
     """Fetch auction-house data and retain its conditional-request metadata.
 
     Contract:
-    - Construct with an authenticated BlizzardOAuthClient.
-    - Store the latest auction payload and Blizzard Last-Modified header in memory.
+        Setup:
+            - Construct with an authenticated BlizzardOAuthClient.
+        Cache:
+            - Store one connected-realm auction payload and Last-Modified header
+              in memory.
 
     Methods:
     - __init__(self, client): initialize the client and empty auction cache.
-    - is_modified(self, region, realm_name): check whether cached auction data is stale.
-    - data_region(self): return the region associated with the cached payload.
-    - data_realm(self): return the realm associated with the cached payload.
+    - is_modified(self, connected_realm_id, region): check whether cached auction data is stale.
+    - data_realm(self): return the connected-realm ID for the cached payload.
     - data_last_modified(self): return the cached timestamp in filename-safe form.
-    - update_all_auctions(self, region, realm_name, cached): update the object's cached payload.
+    - update_all_auctions(self, connected_realm_id, region, cached): update the
+      object's cached payload.
     """
 
     def __init__(self, client: BlizzardOAuthClient):
@@ -42,45 +44,29 @@ class AuctionDataService(BlizzardAPIInterface):
         Args:
             client: OAuth client used for Blizzard API requests.
         """
-        self._region: BlizzardRegions | None = None
         self._realm: str | None = None
         # Raw HTTP Last-Modified header from Blizzard, echoed back as If-Modified-Since.
         self._last_modified: str | None = None
         super().__init__(client=client)
 
-    def _has_cached(self, region: BlizzardRegions, realm_name: str) -> bool:
-        """Return True when stored data belongs to the given region and realm."""
-        return (
-            self._last_modified is not None
-            and self._region == region
-            and self._realm == realm_name
-        )
-
     def is_modified(
         self,
+        connected_realm_id: str,
         region: BlizzardRegions = BlizzardRegions.US,
-        realm_name: str = "ursin",
     ) -> bool:
         """Check whether the cached auction data has been modified.
 
         Args:
+            connected_realm_id: Blizzard connected-realm identifier.
             region: Blizzard region containing the realm.
-            realm_name: Realm slug used to look up its connected realm.
 
         Returns:
-            bool: True if no matching cache exists or the response is not 304;
-                False if Blizzard returns 304.
+            bool: True if no Last-Modified value exists or the response is not
+                304; False if Blizzard returns 304.
         """
         last_modified = self._last_modified
-        if last_modified is None or not self._has_cached(region, realm_name):
+        if last_modified is None:
             return True
-
-        connected_realm_id = RealmDataService(
-            client=self.client
-        ).get_connect_realm_id(
-            region=region,
-            realm_name=realm_name,
-        )
 
         request_url = f"{BlizzardUtils.url(region=region)}/connected-realm/{connected_realm_id}/auctions"
         request_headers = BlizzardUtils.get_header_signature(
@@ -97,20 +83,11 @@ class AuctionDataService(BlizzardAPIInterface):
             return response.status_code != 304
 
     @property
-    def data_region(self) -> BlizzardRegions | None:
-        """Return the region associated with the stored auction data.
-
-        Returns:
-            BlizzardRegions | None: Cached region, or None before a successful fetch.
-        """
-        return self._region
-
-    @property
     def data_realm(self) -> str | None:
-        """Return the realm name associated with the stored auction data.
+        """Return the connected-realm ID associated with the stored auction data.
 
         Returns:
-            str | None: Cached realm slug, or None before a successful fetch.
+            str | None: Connected-realm ID, or None before a successful fetch.
         """
         return self._realm
 
@@ -127,32 +104,22 @@ class AuctionDataService(BlizzardAPIInterface):
 
     def update_all_auctions(
         self,
+        connected_realm_id: str,
         region: BlizzardRegions = BlizzardRegions.US,
-        realm_name: str = "ursin",
         cached: bool = False,
     ) -> None:
-        """Fetch or update auction data for the specified region and realm.
+        """Fetch or update auction data for a connected realm.
 
         Args:
-            region: Blizzard region containing the realm.
-            realm_name: Realm slug used to look up its connected realm.
-            cached: Send a conditional request when matching cached metadata exists.
-
-        Returns:
-            None: Updated auction data is stored on this service object; a 304 keeps the cache.
+            connected_realm_id: Blizzard connected-realm identifier.
+            region: Blizzard region containing the connected realm.
+            cached: Send a conditional request when cached metadata exists.
 
         Raises:
             BlizzardAPIError: If the request fails.
             BlizzardInvalidTokenException: If Blizzard returns HTTP 400.
             BlizzardMethodNotAllowedError: If the request method is not allowed.
         """
-        connected_realm_id = RealmDataService(
-            client=self.client
-        ).get_connect_realm_id(
-            region=region,
-            realm_name=realm_name,
-        )
-
         request_param = {
             "locale": "en_US",
         }
@@ -166,7 +133,7 @@ class AuctionDataService(BlizzardAPIInterface):
         )
 
         last_modified = self._last_modified
-        if cached and last_modified is not None and self._has_cached(region, realm_name):
+        if cached and last_modified is not None:
             request_headers["If-Modified-Since"] = last_modified
 
         try:
@@ -194,7 +161,8 @@ class AuctionDataService(BlizzardAPIInterface):
 
         elif response.status_code == 304:
             LogService.log(
-                f"BLIZZARD_AUCTIONS_NOT_MODIFIED {realm_name} ({region}).",
+                f"BLIZZARD_AUCTIONS_NOT_MODIFIED {connected_realm_id} ({region}): "
+                "auction API responded successfully (HTTP 304).",
                 prefix=LogService.LoggingLevels.INFO,
                 handler="blizzard",
             )
@@ -202,9 +170,14 @@ class AuctionDataService(BlizzardAPIInterface):
         # 200: OK (valid token)
         elif response.status_code == 200:
             self._data = response.json()
-            self._region = region
-            self._realm = realm_name
+            self._realm = connected_realm_id
             self._last_modified = response.headers.get("Last-Modified")
+            LogService.log(
+                f"Successfully fetched Blizzard auctions for connected realm "
+                f"({region}) (HTTP 200).",
+                prefix=LogService.LoggingLevels.INFO,
+                handler="blizzard",
+            )
         else:
             LogService.log(
                 f"BLIZZARD_UNKNOWN_RESPONSE: {response}",

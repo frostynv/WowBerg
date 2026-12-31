@@ -1,16 +1,24 @@
-"""Main entrypoint for non-HTTP startup tasks."""
+"""Start the background auction update service, separate from the HTTP API.
+
+Run this module to initialize database tables, periodically fetch Blizzard
+auction data, and export it as JSON. The service runs until it receives a
+shutdown signal.
+"""
 
 import json
 import threading
-from typing import Callable
+from collections.abc import Mapping, Sequence
+from typing import Any, Callable, cast
 
 # Use UTC timestamps for fetch-based export filenames.
 from datetime import datetime, timezone
 
 from wowberg.blizzard_oath_client import BlizzardOAuthClient, BlizzardRegions
 from wowberg.services import AuctionDataService
+from wowberg.services.realm import RealmDataService
 from wowberg.logger import LogService
-from wowberg.schema import start_db
+from wowberg.schema import SessionLocal, start_db
+from wowberg.schema.database import AuctionSnapshotStore, PostgresAuctionRepository
 from wowberg.dockerizable import Dockerizable
 
 LOCALE = "en_US"
@@ -18,16 +26,29 @@ UPDATE_INTERVAL_SECONDS = 10 * 60  # Wait 10 minutes between task passes.
 
 
 class WowBerg(Dockerizable):
-    """Run scheduled WowBerg data updates.
+    """Start and stop the background auction update service.
 
-    Responsibility:
-    - Initialize the database, run the update scheduler, and shut it down cleanly.
+    Contract:
+        Startup:
+            - Create database tables and start the auction update scheduler.
+            - Keep the main thread running until the scheduler is stopped.
+        Updates:
+            - Start an update immediately, then wait 10 minutes after each
+              task pass before starting another.
+            - Authenticate with Blizzard, fetch US Ursin auction data, and
+              export it.
+            - Persist fresh auction service data in the next scheduled task
+              before the interval wait begins.
+        Shutdown:
+            - SIGTERM or SIGINT signals the scheduler to stop and lets the
+              main loop exit without waiting for an active update to finish.
 
     Methods:
-    - __init__(self): create the scheduler and data service.
+    - __init__(self): create the scheduler, fetch service, and auction store.
     - _shutdown(self, signum, frame): handle process shutdown signals.
     - start_wowberg(self): initialize storage and keep the scheduler running.
     - shutdown_wowberg(self): stop scheduled work.
+    - persist_auction_data(self): upsert fresh data from the auction service.
     """
 
     def __init__(self) -> None:
@@ -35,18 +56,51 @@ class WowBerg(Dockerizable):
         super().__init__()  # ← Register signal handlers
         # Persistent data storage for WowBerg, such as cached auction data and metadata.
         self.scheduler = self.WowBergScheduler()
+        self.auction_store: AuctionSnapshotStore = PostgresAuctionRepository(
+            session_factory=SessionLocal
+        )
         self.data_service = self.WowBergData()
 
+    def persist_auction_data(self) -> None:
+        """Upsert fresh auction service data after a modified response."""
+        if not self.data_service.data_modified:
+            return
+
+        auction_service = self.data_service.auction_service
+        self.auction_store.upsert_active_snapshot(
+            connected_realm_id=cast(str, auction_service.data_realm),
+            auctions=cast(
+                Sequence[Mapping[str, Any]],
+                auction_service.data["auctions"],
+            ),
+            observed_at=datetime.now(timezone.utc),
+        )
+        self.data_service.data_modified = False
+
     def _shutdown(self, signum, frame):
-        """Handle graceful shutdown on termination signals."""
+        """Request scheduler shutdown after receiving a termination signal.
+
+        Args:
+            signum: Number of the received signal.
+            frame: Current stack frame supplied by Python's signal handler.
+        """
         self.shutdown_wowberg()
 
     def start_wowberg(self) -> None:
-        """Start the Blizzard update flow in the background and keep process alive."""
+        """Create database tables and run auction updates until stopped.
+
+        The scheduler runs on a background thread while the main thread waits
+        for its stop event.
+        """
         LogService.log("Starting WowBerg ...", prefix=LogService.LoggingLevels.INFO)
 
         start_db()
-        self.scheduler.start(tasks={"update_auction_data": self.data_service.run_update_auctions})
+        self.scheduler.start(
+            tasks={
+                "update_auction_data": self.data_service.run_update_auctions,
+                "persist_auction_data": self.persist_auction_data,
+            }
+        )
 
         # keep main thread alive to allow background scheduler to run, and listen for shutdown signals
         while not self.scheduler.termination_event.is_set():
@@ -55,7 +109,7 @@ class WowBerg(Dockerizable):
         LogService.log("Goodbye WowBerg", prefix=LogService.LoggingLevels.INFO)
 
     def shutdown_wowberg(self) -> None:
-        """Stop the scheduler and perform any necessary cleanup."""
+        """Signal the scheduler to stop without waiting for its thread."""
         self.scheduler.stop()
         LogService.log(
             "Shutdown sequence initiated...saving data...",
@@ -65,8 +119,17 @@ class WowBerg(Dockerizable):
     class WowBergScheduler:
         """Run registered tasks repeatedly on a background thread.
 
-        Responsibility:
-        - Coordinate task execution and support stopping and restarting the loop.
+        Contract:
+            Task execution:
+                - Run named tasks one at a time, then wait before the next pass.
+                - Start the first pass immediately. The default wait is 10
+                  minutes after all tasks in a pass finish.
+            Shutdown and restart:
+                - Stop the loop when requested and allow it to start again.
+                - Stopping wakes a waiting scheduler but does not interrupt
+                  an active task or wait for the background thread to finish.
+                - The thread is a daemon, so active work may be cut short
+                  when the process exits.
 
         Methods:
         - __init__(self, name): initialize scheduler state.
@@ -92,7 +155,7 @@ class WowBerg(Dockerizable):
         # Utility methods for starting and stopping the scheduler
 
         def reset(self) -> None:
-            """Reset the scheduler to its initial state."""
+            """Clear scheduler state without stopping an active thread."""
             self.termination_event.clear()
             self.thread = None
             self.task = {}
@@ -102,11 +165,14 @@ class WowBerg(Dockerizable):
             interval_seconds: int = UPDATE_INTERVAL_SECONDS,
             tasks: dict[str, Callable] | None = None,
         ) -> None:
-            """Start a background loop for the supplied tasks.
+            """Start a background loop for the supplied tasks if not running.
+
+            If the scheduler thread is already alive, log a warning and
+            leave it unchanged. Otherwise, clear prior state before starting.
 
             Args:
-                interval_seconds: Delay after each task pass before the next pass.
-                tasks: Mapping of task names to callables.
+                interval_seconds: Wait after each task pass; defaults to 10 minutes.
+                tasks: Named callables to run in order, or None for no tasks.
             """
 
             # Guard: Singleton thread for scheduler
@@ -137,12 +203,15 @@ class WowBerg(Dockerizable):
             self.thread.start()
 
         def stop(self) -> None:
-            """Signal the background scheduler loop to stop."""
+            """Request a stop without interrupting tasks or joining the thread."""
             # Flag: wakes scheduler thread
             self.termination_event.set()
 
         def run(self, interval_seconds: int, tasks: dict[str, Callable]) -> None:
-            """Execute tasks repeatedly until the stop event is set.
+            """Execute task passes until the stop event is set.
+
+            Run a pass before waiting. Unexpected errors from a pass are
+            logged, and the loop waits before trying again.
 
             Args:
                 interval_seconds: Delay after each task pass.
@@ -163,7 +232,10 @@ class WowBerg(Dockerizable):
                     break
 
         def execute_tasks(self, tasks: dict[str, Callable]) -> None:
-            """Execute tasks synchronously, logging each outcome.
+            """Execute named tasks in order, logging each outcome.
+
+            A task exception is logged and does not prevent later tasks from
+            running. Tasks that handle their own errors may return normally.
 
             Args:
                 tasks: Mapping of task names to callables.
@@ -187,25 +259,41 @@ class WowBerg(Dockerizable):
                         )
 
     class WowBergData:
-        """Coordinate Blizzard authentication, auction updates, and JSON exports.
+        """Fetch Blizzard auction data and export the cached response.
 
-        Responsibility:
-        - Reuse the API client and auction cache across scheduled update cycles.
+        Contract:
+            Authentication and fetching:
+                - Reuse the Blizzard client and in-memory cache between updates.
+                - Obtain a valid token and request US Ursin auctions.
+                - If the data has not changed, use the existing cached payload.
+            Persistence status:
+                - Mark changed data for the following scheduled storage task.
+                - Keep auction payloads on AuctionDataService, without copying them.
+            Export:
+                - Write the payload to the existing export_json directory,
+                  using the region, realm, and UTC fetch time in the filename.
+            Errors:
+                - Log authentication, fetch, and export errors rather than
+                  retrying within the current update.
 
         Methods:
-        - __init__(self): create the persistent Blizzard client and auction service.
+        - __init__(self): create the Blizzard client and update status.
         - run_update_auctions(self): authenticate and start an auction update.
         - fetch_and_export_auctions(self, region, realm_name): fetch and export current data.
         """
 
         def __init__(self) -> None:
-            """Create the persistent Blizzard client and auction service."""
+            """Create the Blizzard client and initialize persistence status."""
             # Kept across scheduler cycles so the token and Last-Modified cache are reused.
             self.blizzard_client = BlizzardOAuthClient(region=BlizzardRegions.US)
             self.auction_service = AuctionDataService(client=self.blizzard_client)
+            self.data_modified = False
 
         def run_update_auctions(self) -> None:
-            """Ensure a valid Blizzard token, then fetch and export auction data."""
+            """Get a valid token and update US Ursin auctions.
+
+            Log authentication errors and skip the update when they occur.
+            """
             try:
                 self.blizzard_client.get_token()
             except Exception as e:
@@ -228,15 +316,34 @@ class WowBerg(Dockerizable):
         ) -> None:
             """Fetch auction data and export the new or cached payload as JSON.
 
+            Fetch or export errors are logged; a failed fetch skips the export.
+
             Args:
                 region: Blizzard region for the auction data.
                 realm_name: Realm slug used to look up its connected realm.
             """
             auction_service = self.auction_service
             try:
-                auction_service.update_all_auctions(
-                    region=region, realm_name=realm_name, cached=True
+                connected_realm_id = RealmDataService(
+                    client=self.blizzard_client
+                ).get_connect_realm_id(
+                    region=region,
+                    realm_name=realm_name,
                 )
+                if connected_realm_id is None:
+                    raise ValueError("Connected-realm ID is unavailable.")
+
+                data_modified = auction_service.is_modified(
+                    connected_realm_id=connected_realm_id,
+                    region=region,
+                )
+                if data_modified:
+                    auction_service.update_all_auctions(
+                        connected_realm_id=connected_realm_id,
+                        region=region,
+                        cached=True,
+                    )
+                    self.data_modified = True
             except Exception as e:
                 LogService.log(
                     f"Auction Service: {e}",
@@ -245,6 +352,7 @@ class WowBerg(Dockerizable):
                 )
                 return
 
+            # Export the auction data to a JSON file with a timestamped filename
             fetch_timestamp = datetime.now(timezone.utc).strftime(
                 "%Y-%m-%dT%H-%M-%SZ"
             )

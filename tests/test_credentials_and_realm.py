@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from dotenv import load_dotenv
 
 from wowberg.blizzard_oath_client import BlizzardAuthError, BlizzardOAuthClient
+from wowberg.services.auction import AuctionDataService
 from wowberg.services.blizzard_api import BlizzardAPIError
 from wowberg.services.realm import RealmDataService
 
@@ -107,6 +108,69 @@ class RealmIdTests(unittest.TestCase):
                 ):
                     with self.assertRaises(BlizzardAPIError):
                         self.service.get_connect_realm_id()
+
+
+class BlizzardConnectionLoggingTests(unittest.TestCase):
+    """Verify successful authentication and auction response logging.
+
+    Contract:
+        Logging:
+            - Report successful authentication and 200 or 304 auction responses.
+            - Do not report authentication or fetch failures as successes.
+
+    Methods:
+    - test_authentication_logging: log success without exposing the access token.
+    - test_auction_response_logging: distinguish fresh and unchanged responses.
+    - test_auction_failure_logging: do not log a successful fetch on failure.
+    """
+
+    def test_authentication_logging(self):
+        """Log token acquisition only after it succeeds."""
+        client = BlizzardOAuthClient("client", "secret")
+        with patch("wowberg.blizzard_oath_client.OAuth2Session") as session, patch(
+            "wowberg.blizzard_oath_client.LogService.log"
+        ) as log:
+            session.return_value.fetch_token.return_value = {"access_token": "test-token"}
+            client.authenticate()
+            self.assertIn("authenticated", log.call_args.args[0])
+            self.assertNotIn("test-token", str(log.call_args))
+
+            log.reset_mock()
+            session.return_value.fetch_token.side_effect = RuntimeError("request failed")
+            with self.assertRaises(BlizzardAuthError):
+                client.authenticate()
+            log.assert_not_called()
+
+    def test_auction_response_logging(self):
+        """Log 200 and 304 responses while preserving the cached payload."""
+        client = MagicMock(spec=BlizzardOAuthClient)
+        client.get_token.return_value = "test-token"
+        service = AuctionDataService(client)
+        fresh = MagicMock(status_code=200, headers={"Last-Modified": "test-date"})
+        fresh.json.return_value = {"auctions": []}
+        unchanged = MagicMock(status_code=304)
+        with patch(
+            "wowberg.services.auction.requests.get", side_effect=[fresh, unchanged]
+        ) as get, patch("wowberg.services.auction.LogService.log") as log:
+            service.update_all_auctions(connected_realm_id="123", cached=True)
+            self.assertIn("HTTP 200", log.call_args.args[0])
+            service.update_all_auctions(connected_realm_id="123", cached=True)
+            self.assertIn("HTTP 304", log.call_args.args[0])
+            self.assertEqual(service.data, {"auctions": []})
+            self.assertEqual(get.call_args.kwargs["headers"]["If-Modified-Since"], "test-date")
+            self.assertNotIn("test-token", str(log.call_args_list))
+
+    def test_auction_failure_logging(self):
+        """Do not report a failed auction request as successful."""
+        client = MagicMock(spec=BlizzardOAuthClient)
+        client.get_token.return_value = "test-token"
+        service = AuctionDataService(client)
+        with patch(
+            "wowberg.services.auction.requests.get", return_value=MagicMock(status_code=500)
+        ), patch("wowberg.services.auction.LogService.log") as log:
+            with self.assertRaises(BlizzardAPIError):
+                service.update_all_auctions(connected_realm_id="123")
+            self.assertNotIn("successfully", str(log.call_args_list))
 
 
 if __name__ == "__main__":

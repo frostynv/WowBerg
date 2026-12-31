@@ -1,65 +1,57 @@
 # WowBerg
 
-WowBerg collects World of Warcraft auction data from the Blizzard API and
-exports it as JSON. The repository also contains a FastAPI health endpoint and
-SQLAlchemy models backed by PostgreSQL/TimescaleDB.
+WowBerg collects World of Warcraft auction listings for **Ursin (US)**. Use
+the JSON snapshots to compare asking prices over time, or query PostgreSQL
+to see when a listing first and last appeared. A listing that disappears
+may have sold or been cancelled.
 
-## Blizzard credentials
+## Quick start
 
-Create `.env` in the repository root and set `BLIZZARD_CLIENT_ID` and
-`BLIZZARD_CLIENT_SECRET` to your Blizzard API credentials. This file is
-ignored by Git and excluded from the Docker build context. The local Python
-client loads it automatically; Docker Compose passes it to the `wowberg`
-service. Existing environment variables take precedence for local runs.
+You'll need Docker with Compose and Blizzard API credentials.
 
-Credentials previously present in source and Git history should be rotated;
-removing them from the current files does not revoke them.
+1. Create `.env` in the repository root with your credentials:
 
-## Run with Docker Compose
+   ```dotenv
+   BLIZZARD_CLIENT_ID=<your-client-id>
+   BLIZZARD_CLIENT_SECRET=<your-client-secret>
+   ```
 
-Docker Compose builds a Python 3.13 image and starts the `api`, `wowberg`, and
-`db` services:
+2. From the same directory, start the database, worker and API:
 
-```powershell
-docker compose up --build
-```
+   ```sh
+   docker compose up -d --build
+   ```
 
-The API health endpoint is available at `http://localhost:8000/health`. The
-`wowberg` service writes auction exports to `export_json/` and log files to
-`logs/`. Database data is stored in the `wowberg-db-data` Docker volume.
+3. Open [the health endpoint](http://localhost:8000/health) to check the API.
+   Run `docker compose logs wowberg` to check the worker separately.
+4. Open the newest snapshot in `export_json/` for the full listings, or query
+   the `auctions` table for individual listings and their observation times.
 
-This Compose configuration is for development: it uses local bind mounts,
-reload settings, and development database credentials.
+The worker starts immediately and waits 10 minutes between runs. Stop the
+stack with `docker compose down`. The database volume and JSON exports remain.
 
-## Local Python environment
+## API endpoints
 
-Python 3.11 or newer is required. To create a new Windows virtual environment
-and install the project in editable mode:
+WowBerg exposes one health check. It checks only the API, not the worker or
+database. FastAPI generates the documentation and schema.
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-```
+| Endpoint | Response |
+| --- | --- |
+| [GET /health](http://localhost:8000/health) | `{"status":"ok"}` |
+| [GET /docs](http://localhost:8000/docs) | Interactive API documentation (Swagger UI) |
+| [GET /redoc](http://localhost:8000/redoc) | API reference (ReDoc) |
+| [GET /openapi.json](http://localhost:8000/openapi.json) | OpenAPI schema |
 
-Select `.venv\Scripts\python.exe` in a local VS Code window. A container has
-its own Python environment; rebuilding the Docker image installs dependencies
-from `pyproject.toml` separately.
+## Project structure
 
-For local execution, create the `logs` and `export_json` directories and
-provide a PostgreSQL database using the `DB_*` environment variables. The
-defaults are defined in [database.py](./src/wowberg/schema/database.py).
+| Path | Responsibility |
+| --- | --- |
+| [src/wowberg/run.py](./src/wowberg/run.py) | Schedules auction collection, JSON exports and database writes |
+| [src/wowberg/services/](./src/wowberg/services/) | Resolves realms and fetches auction snapshots from Blizzard |
+| [src/wowberg/schema/](./src/wowberg/schema/) | Defines SQLAlchemy models and stores listings in PostgreSQL |
+| [src/api/](./src/api/) | Serves the FastAPI application independently of the worker |
 
-The dependency installation script recreates the target environment by default.
-Its `--no-overwrite` option fails if that environment already exists.
+## Documentation
 
-## Auction updates and logging
-
-The background service currently fetches auctions for the US Ursin realm. It
-runs the scheduled task, then waits 10 minutes before running it again. A
-successful fetch exports JSON using the UTC fetch time in the filename. A
-`304 Not Modified` response retains and exports the in-memory cached payload.
-
-The Compose `wowberg` service sets `LOG_CONFIG_PATH` to
-`/app/logging_config.yaml`. For local execution, set `LOG_CONFIG_PATH` to the
-repository's `logging_config.yaml` and run from the repository root so its
-relative log and export paths resolve correctly.
+- [Development guide](./docs/development.md) - Windows setup, configuration, logs and troubleshooting.
+- [Auction data reference](./docs/auction-data.md) - Snapshot freshness, stored fields and listing lifecycle.
